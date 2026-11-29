@@ -2,7 +2,7 @@ import logging
 import os
 from typing import Any
 
-import ollama
+from sound_detection.knowledge.llm import chat
 
 logger = logging.getLogger(__name__)
 
@@ -56,16 +56,13 @@ class LLMEnricher:
         os.environ["OLLAMA_HOST"] = host
 
         prompt = self._build_prompt(base_data, extra_instructions)
-        logger.warning(f"calling ollama with this prompt: {prompt}")
+        logger.warning(f"calling llm with this prompt: {prompt}")
 
         try:
-            response = ollama.chat(
-                model=model, messages=[{"role": "user", "content": prompt}], format="json", options={"temperature": 0.3}
-            )
             import json
 
-            enriched = json.loads(response["message"]["content"])
-            logger.warning(f"ollama response: {enriched}")
+            enriched = json.loads(chat(prompt))
+            logger.warning(f"llm response: {enriched}")
             return {**base_data, **enriched}
 
         except Exception as e:

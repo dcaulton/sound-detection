@@ -1,8 +1,10 @@
+import json
 import logging
 from typing import Any
 
-import ollama
 from neo4j import Driver
+
+from sound_detection.knowledge.llm import chat
 
 from .retriever import Retriever
 
@@ -44,15 +46,8 @@ class RAGEnricher:
         prompt = self._build_prompt(base_data, context_text, extra_instructions)
 
         try:
-            response = ollama.chat(
-                model=self.model,
-                messages=[{"role": "user", "content": prompt}],
-                format="json",
-                options={"temperature": 0.3},
-            )
-            import json
-
-            enriched = json.loads(response["message"]["content"])
+            raw = chat(prompt)
+            enriched = json.loads(raw)
             return {**base_data, **enriched, "retrieved_chunks": len(chunks)}
 
         except Exception as e:

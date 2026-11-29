@@ -12,17 +12,20 @@ import structlog
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import Runnable
-from langchain_ollama import ChatOllama
 from neo4j import Driver
 
 from sound_detection.knowledge.biome_export import get_species_image
 from sound_detection.knowledge.grading_criteria import get_interest_weight
+from sound_detection.knowledge.llm import get_llm
 from sound_detection.knowledge.scoring import ScoredTaxon, bucket_taxa
 from sound_detection.knowledge.taxonomy import ancestry_names
 
 log = structlog.get_logger(__name__)
 
-llm = ChatOllama(model="qwen2.5:32b", temperature=0.3)
+
+def _llm() -> Runnable:
+    """Fresh model each chain build, so a restarted API picks up env changes."""
+    return get_llm()
 
 
 def build_species_enrichment_chain() -> Runnable:
@@ -51,7 +54,7 @@ Write in English only. Do not use any other language.
     Be factual and avoid speculation. If the species is common and expected, say so briefly.
     """
     )
-    return prompt | llm | StrOutputParser()
+    return prompt | _llm() | StrOutputParser()
 
 
 def build_narrative_chain() -> Runnable:
@@ -92,7 +95,7 @@ Speculated (mention cautiously):
 
 Structured summary:"""
     )
-    return prompt | llm | StrOutputParser()
+    return prompt | _llm() | StrOutputParser()
 
 
 def build_human_narrative_chain() -> Runnable:
@@ -142,7 +145,7 @@ def build_human_narrative_chain() -> Runnable:
 
     Human-readable report:"""
     )
-    return prompt | llm | StrOutputParser()
+    return prompt | _llm() | StrOutputParser()
 
 
 def format_species_list(rows: list[ScoredTaxon], limit: int = 8) -> str:
@@ -208,7 +211,7 @@ Species:
 
 Section body:"""
     )
-    return prompt | llm | StrOutputParser()
+    return prompt | _llm() | StrOutputParser()
 
 
 def build_rare_chain() -> Runnable:
@@ -226,7 +229,7 @@ Species:
 
 Section body:"""
     )
-    return prompt | llm | StrOutputParser()
+    return prompt | _llm() | StrOutputParser()
 
 
 def build_soundscape_chain() -> Runnable:
@@ -243,7 +246,7 @@ Dominant species:
 
 Section body:"""
     )
-    return prompt | llm | StrOutputParser()
+    return prompt | _llm() | StrOutputParser()
 
 
 def build_familiar_chain() -> Runnable:
@@ -261,7 +264,7 @@ Residents:
 
 Section body:"""
     )
-    return prompt | llm | StrOutputParser()
+    return prompt | _llm() | StrOutputParser()
 
 
 async def enrich_species(
