@@ -44,6 +44,15 @@ def get_llm() -> BaseChatModel:
     )
 
 
+def tools_enabled() -> bool:
+    """True when the current engine can use tools. Off unless asked.
+
+    Set LLM_TOOLS=1 for DeepSeek, Qwen Next Flash, or anything else with
+    working tool calls. Leave it unset for a plain one-shot model.
+    """
+    return os.getenv("LLM_TOOLS", "").lower() in {"1", "true", "yes"}
+
+
 def chat(prompt: str) -> str:
     """One-shot completion. Used by the older enrichers that are not LCEL chains."""
     result: Any = get_llm().invoke(prompt)

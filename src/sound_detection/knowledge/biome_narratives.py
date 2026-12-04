@@ -16,7 +16,7 @@ from neo4j import Driver
 
 from sound_detection.knowledge.biome_export import get_species_image
 from sound_detection.knowledge.grading_criteria import get_interest_weight
-from sound_detection.knowledge.llm import get_llm
+from sound_detection.knowledge.llm import get_llm, tools_enabled
 from sound_detection.knowledge.scoring import ScoredTaxon, bucket_taxa
 from sound_detection.knowledge.taxonomy import ancestry_names
 
@@ -267,6 +267,86 @@ Section body:"""
     return prompt | _llm() | StrOutputParser()
 
 
+def _worth_tools(species: dict[str, Any]) -> bool:
+    """Tools only for species the report will actually dwell on."""
+    if species.get("unexpected"):
+        return True
+    weight = float((species.get("context") or {}).get("interest_weight") or 1.0)
+    return weight > 1.0
+
+
+def _toolset(species: dict[str, Any], retriever: Any) -> dict[str, Any]:
+    """Three lookups. The model decides which to call."""
+    from langchain_core.tools import tool
+
+    context = species.get("context") or {}
+    name = species["scientific_name"]
+
+    @tool
+    def species_knowledge() -> str:
+        """Habitat, diet, facts, and ancestry already stored for this species."""
+        parts = [
+            f"habitat: {context.get('primary_habitat') or 'unknown'}",
+            f"diet: {context.get('diet_description') or 'unknown'}",
+            f"facts: {context.get('interesting_facts') or 'none'}",
+        ]
+        return "\n".join(parts)
+
+    @tool
+    def local_context() -> str:
+        """How this species sits at this site: models, distance, prior detections."""
+        dist = species.get("distance_km")
+        where = f"{dist:.0f} km" if isinstance(dist, int | float) else "no iNat record"
+        return (
+            f"{name}: {species.get('count', 0)} detections, "
+            f"nearest iNat {where}, "
+            f"expected here: {bool(species.get('expected_here'))}, "
+            f"unexpected: {bool(species.get('unexpected'))}"
+        )
+
+    @tool
+    def lookup(question: str) -> str:
+        """Search stored reference text for this species. Pass a short question."""
+        chunks = retriever.retrieve(name, top_k=5) if retriever else []
+        if not chunks:
+            return "No reference text stored."
+        lines = [f"- {c.get('text', '')[:600]}" for c in chunks[:3]]
+        return f"On '{question}':\n" + "\n".join(lines)
+
+    return {t.name: t for t in (species_knowledge, local_context, lookup)}
+
+
+async def _enrich_with_tools(species: dict[str, Any], window_days: int, retriever: Any) -> str:
+    """Let the model fetch what it needs, then write the paragraph."""
+    from langchain_core.messages import HumanMessage, ToolMessage
+
+    tools = _toolset(species, retriever)
+    llm = get_llm().bind_tools(list(tools.values()))
+    context = species.get("context") or {}
+    prompt = (
+        f"You are an expert ecologist. Species: {species['scientific_name']} "
+        f"({context.get('common_name') or species['scientific_name']}), "
+        f"{species.get('count', 0)} detections in {window_days} days.\n"
+        "Call the tools you need, then write 3-6 factual sentences in English: "
+        "why it is notable here now, seasonal or migratory context, and one "
+        "biological detail. If it is common and expected, say so briefly."
+    )
+    messages: list[Any] = [HumanMessage(prompt)]
+    for _ in range(4):
+        reply = await llm.ainvoke(messages)
+        calls = getattr(reply, "tool_calls", None) or []
+        if not calls:
+            content = getattr(reply, "content", "")
+            return content.strip() if isinstance(content, str) else str(content).strip()
+        messages.append(reply)
+        for call in calls:
+            fn = tools.get(call["name"])
+            result = fn.invoke(call.get("args") or {}) if fn else "unknown tool"
+            messages.append(ToolMessage(str(result), tool_call_id=call["id"]))
+    content = getattr(messages[-1], "content", "")
+    return content.strip() if isinstance(content, str) else ""
+
+
 async def enrich_species(
     summary_id: Any,
     filtered_species: list[dict[str, Any]],
@@ -291,6 +371,15 @@ async def enrich_species(
         context = species.get("context", {})
 
         log.info("enriching_one", summary_id=str(summary_id), species=name, count=count)
+
+        use_tools = tools_enabled() and _worth_tools(species)
+        if use_tools:
+            try:
+                insight = await _enrich_with_tools(species, window_days, retriever)
+                enriched.append({**species, "chunks": [], "llm_insight": insight or None})
+                continue
+            except Exception as e:
+                log.warning("tool_enrichment_failed", summary_id=str(summary_id), species=name, error=str(e))
 
         chunks = retriever.retrieve(name, top_k=chunks_per_species)
 
