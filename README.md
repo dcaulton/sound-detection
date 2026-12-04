@@ -125,7 +125,6 @@ Confirm Neo4j came online:
 ```bash
 kubectl exec -n databases neo4j-0 -- cypher-shell -u neo4j -p 'YOUR_PASSWORD' -d system "SHOW DATABASES;"
 ```
-```
 
 ## Tech Stack
 
