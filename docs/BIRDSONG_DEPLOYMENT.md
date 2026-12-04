@@ -23,7 +23,7 @@ On the Kubernetes cluster use the steps below.
 ```bash
 cd ~/repos/sound-detection
 ./bin/export_share.sh share
-scp -r share dcaulton@chakakhan:~/
+scp -r share dcaulton@chakakhan.local:~/
 ```
 
 ### Import (on chakakhan)
